@@ -1,9 +1,9 @@
 {
-  "name": "bondy-log-downloader",
+  "name": "kubelog",
   "version": "1.0.0",
   "main": "dist/index.js",
   "bin": {
-    "log-downloader": "./dist/index.js"
+    "kubelog": "./dist/index.js"
   },
   "files": [
     "dist"
