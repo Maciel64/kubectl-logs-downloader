@@ -3,12 +3,13 @@ import prompts from 'prompts';
 import fs from 'fs';
 import path from 'path';
 
-const CONFIG_FILE = path.join(process.cwd(), '.log-downloader-config.json');
+const CONFIG_FILE = path.join(process.cwd(), '.kubelog.json');
 
 interface Config {
     context: string;
     namespace: string;
     downloadPath?: string;
+    selectedPods?: string[];
 }
 
 function run(cmd: string): string {
@@ -37,6 +38,31 @@ function clearConfig(): void {
     try {
         fs.unlinkSync(CONFIG_FILE);
     } catch {}
+}
+
+function downloadLogs(pods: string[], namespace: string, downloadPath: string | undefined): void {
+    if (downloadPath && downloadPath !== '.') {
+        fs.mkdirSync(downloadPath, { recursive: true });
+    }
+
+    for (const pod of pods) {
+        const logFilePath = path.join(downloadPath || '.', `${pod}.log`);
+        console.log(`\nBaixando logs do pod ${pod} para ${logFilePath}...`);
+
+        try {
+            execSync(`kubectl logs ${pod} -n ${namespace} > ${JSON.stringify(logFilePath)}`);
+            console.log(`Logs baixados com sucesso: ${logFilePath}`);
+        } catch (e) {
+            console.error(`Erro ao baixar logs do pod ${pod}. Pode ser que ele tenha múltiplos containers.`);
+            console.log('Tentando com --all-containers...');
+            try {
+                execSync(`kubectl logs ${pod} -n ${namespace} --all-containers > ${JSON.stringify(logFilePath)}`);
+                console.log(`Logs de todos os containers baixados com sucesso: ${logFilePath}`);
+            } catch (e2) {
+                console.error(`Falha ao baixar logs. Verifique o pod com o comando: kubectl logs ${pod} -n ${namespace}`);
+            }
+        }
+    }
 }
 
 async function selectContextAndNamespace(): Promise<{ context: string; namespace: string }> {
@@ -81,6 +107,32 @@ async function selectContextAndNamespace(): Promise<{ context: string; namespace
 }
 
 async function main(): Promise<void> {
+    const args = process.argv.slice(2);
+
+    if (args.includes('--help')) {
+        console.log(`Uso: npx ts-node index.ts [opções]
+
+Opções:
+  -p, --previous   Baixa novamente os logs da última execução
+  --help           Exibe esta mensagem de ajuda`);
+        return;
+    }
+
+    const isPrevious = args.includes('-p') || args.includes('--previous');
+
+    if (isPrevious) {
+        const config = loadConfig();
+        if (!config || !config.selectedPods || config.selectedPods.length === 0) {
+            console.log('Nenhuma execução anterior encontrada. Execute sem -p primeiro.');
+            return;
+        }
+        console.log(`Re-baixando logs de ${config.context}/${config.namespace}...`);
+        run(`kubectl config use-context ${config.context}`);
+        downloadLogs(config.selectedPods, config.namespace, config.downloadPath);
+        console.log('\nLogs baixados com sucesso!');
+        return;
+    }
+
     let config = loadConfig();
     let context: string;
     let namespace: string;
@@ -122,19 +174,21 @@ async function main(): Promise<void> {
         run(`kubectl config use-context ${context}`);
     }
 
-    const { destPath } = await prompts({
-        type: 'text',
-        name: 'destPath',
-        message: 'Pasta de destino dos logs:',
-        initial: downloadPath || '.'
-    });
+    if (!downloadPath) {
+        const { destPath } = await prompts({
+            type: 'text',
+            name: 'destPath',
+            message: 'Pasta de destino dos logs:',
+            initial: '.'
+        });
 
-    if (!destPath) {
-        console.log('Operação cancelada.');
-        return;
+        if (!destPath) {
+            console.log('Operação cancelada.');
+            return;
+        }
+
+        downloadPath = destPath;
     }
-
-    downloadPath = destPath;
 
     console.log(`\nBuscando pods no namespace ${namespace}...`);
     const pods = run(`kubectl get pods -n ${namespace} -o custom-columns=NAME:.metadata.name --no-headers`).split('\n').filter(Boolean);
@@ -158,33 +212,14 @@ async function main(): Promise<void> {
         return;
     }
 
-    if (downloadPath && downloadPath !== '.') {
-        fs.mkdirSync(downloadPath, { recursive: true });
-    }
-
-    for (const pod of selectedPods) {
-        const logFilePath = path.join(downloadPath || '.', `${pod}.log`);
-        console.log(`\nBaixando logs do pod ${pod} para ${logFilePath}...`);
-
-        try {
-            execSync(`kubectl logs ${pod} -n ${namespace} > ${JSON.stringify(logFilePath)}`);
-            console.log(`Logs baixados com sucesso: ${logFilePath}`);
-        } catch (e) {
-            console.error(`Erro ao baixar logs do pod ${pod}. Pode ser que ele tenha múltiplos containers.`);
-            console.log('Tentando com --all-containers...');
-            try {
-                execSync(`kubectl logs ${pod} -n ${namespace} --all-containers > ${JSON.stringify(logFilePath)}`);
-                console.log(`Logs de todos os containers baixados com sucesso: ${logFilePath}`);
-            } catch (e2) {
-                console.error(`Falha ao baixar logs. Verifique o pod com o comando: kubectl logs ${pod} -n ${namespace}`);
-            }
-        }
-    }
+    downloadLogs(selectedPods, namespace, downloadPath);
 
     if (!loadConfig()) {
-        saveConfig({ context, namespace, ...(downloadPath ? { downloadPath } : {}) });
+        saveConfig({ context, namespace, ...(downloadPath ? { downloadPath } : {}), selectedPods });
         console.log(`\nConfiguração salva em ${CONFIG_FILE}`);
         console.log('Na próxima execução a configuração será reutilizada automaticamente.');
+    } else {
+        saveConfig({ ...loadConfig()!, selectedPods });
     }
 }
 
