@@ -110,7 +110,7 @@ async function main(): Promise<void> {
     const args = process.argv.slice(2);
 
     if (args.includes('--help')) {
-        console.log(`Uso: npx ts-node index.ts [opções]
+        console.log(`Uso: npx kubelog | bunx kubelog [opções]
 
 Opções:
   -p, --previous   Baixa novamente os logs da última execução
